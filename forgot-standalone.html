@@ -1,0 +1,163 @@
+<!--
+Standalone Forgot page derived from src/Forgot.jsx
+Usage:
+- Place this file on the DMO site (or host it anywhere) and visit the URL.
+- Configure API base by setting global `window.TECHSUPPORT_API_BASE` before the script runs,
+  or add `?apiBase=https://api.example.com` to the URL.
+- By default it POSTs to `/auth/forgot-password` (relative path).
+-->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Reset your password — TechSupport</title>
+  <style>
+    :root{--bg:#f8fafc;--card:#fff;--muted:#6b7280;--brand:#2563eb;--text:#0f172a}
+    body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text)}
+    .login-page{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px}
+    .login-card{width:100%;max-width:520px;background:var(--card);border-radius:12px;padding:28px;box-shadow:0 8px 24px rgba(2,6,23,0.08)}
+    .logo-wrapper{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+    .logo-circle{width:54px;height:54px;border-radius:999px;background:linear-gradient(135deg, #2563eb, #1e40af);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700}
+    .brand{font-weight:700;font-size:18px}
+    .brand-sub{color:var(--muted);font-weight:500;margin-left:6px}
+    .welcome{margin:6px 0 6px;font-size:20px}
+    .muted{color:var(--muted);margin-bottom:12px}
+    .login-form{display:block}
+    .input-label{display:block;margin-bottom:6px;font-size:13px}
+    .form-group input[type="email"], .form-group input[type="text"]{width:100%;padding:12px;border-radius:8px;border:1px solid #e6e9ee;font-size:15px}
+    .primary-btn{display:inline-block;padding:10px 14px;background:linear-gradient(90deg,#2563eb,#1d4ed8);color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600}
+    .primary-btn[disabled]{opacity:0.7;cursor:not-allowed}
+    .error{background:#fee2e2;color:#991b1b;padding:10px;border-radius:8px;margin-bottom:10px}
+    .demo-box{background:#f1f5f9;border-radius:8px;padding:12px;color:#0f172a}
+    code{background:#f1f5f9;padding:2px 6px;border-radius:4px;font-family:monospace;font-size:13px}
+    a{color:var(--brand);text-decoration:none}
+    .small{font-size:13px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <main class="login-page">
+    <section class="login-card" role="main" aria-labelledby="forgot-heading">
+      <div class="logo-wrapper">
+        <div class="logo-circle">TS</div>
+        <div class="brand">TechSupport <span class="brand-sub">Dashboard</span></div>
+      </div>
+
+      <h2 id="forgot-heading" class="welcome">Reset your password</h2>
+      <p class="muted">Enter your account email and we'll send reset instructions.</p>
+
+      <div id="status-area">
+        <!-- Form or success message will be injected here -->
+      </div>
+
+      <div style="margin-top:12px;font-size:12px;color:#475569">
+        Endpoint used: <code id="endpoint-used"></code>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function(){
+      // Helper: get configured API base from global or query param
+      function getApiBase(){
+        try {
+          if (window.TECHSUPPORT_API_BASE) return window.TECHSUPPORT_API_BASE;
+        } catch(e){}
+        // try query param
+        try {
+          const params = new URLSearchParams(location.search);
+          const v = params.get('apiBase') || params.get('api_base') || params.get('API_BASE');
+          if (v) return v.replace(/\/+$/, '');
+        } catch(e){}
+        return '';
+      }
+
+      const API_BASE = getApiBase();
+      const endpoint = (API_BASE ? (API_BASE + '/auth/forgot-password') : '/auth/forgot-password');
+
+      const statusArea = document.getElementById('status-area');
+      const endpointEl = document.getElementById('endpoint-used');
+      endpointEl.textContent = endpoint;
+
+      // create form HTML (mirrors src/Forgot.jsx markup)
+      function renderForm(emailValue, errorMessage, loading){
+        statusArea.innerHTML = `
+          ${errorMessage ? `<div class=\"error\" role=\"alert\">${escapeHtml(errorMessage)}</div>` : ''}
+          <form id=\"forgot-form\" class=\"login-form\" novalidate>
+            <label class=\"input-label\">Email</label>
+            <div class=\"form-group\">
+              <input id=\"email-input\" type=\"email\" placeholder=\"you@company.com\" required aria-required=\"true\" value=\"${escapeAttr(emailValue||'')}\" />
+            </div>
+
+            <button id=\"submit-btn\" class=\"primary-btn\" type=\"submit\" ${loading? 'disabled' : ''}>
+              ${loading ? 'Sending…' : 'Send reset link'}
+            </button>
+
+            <div style=\"margin-block-start:12px\">\n              <a href=\"/login\">Back to sign in</a>\n            </div>
+          </form>
+        `;
+
+        const form = document.getElementById('forgot-form');
+        form.addEventListener('submit', onSubmit);
+      }
+
+      // create success message
+      function renderSuccess(email){
+        statusArea.innerHTML = `
+          <div class=\"demo-box\" role=\"status\" aria-live=\"polite\">If an account exists for <strong>${escapeHtml(email)}</strong> you'll receive reset instructions shortly.
+            <div style=\"margin-block-start:10px\">\n              <a href=\"/login\">Back to sign in</a>\n            </div>
+          </div>
+        `;
+      }
+
+      function escapeHtml(s){
+        if (!s) return '';
+        return String(s).replace(/[&<>\"']/g, function(c){
+          return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":"&#39;"}[c];
+        });
+      }
+      function escapeAttr(s){ return escapeHtml(s).replace(/"/g,'&quot;'); }
+
+      async function onSubmit(e){
+        e.preventDefault();
+        const emailInput = document.getElementById('email-input');
+        const submitBtn = document.getElementById('submit-btn');
+        const email = (emailInput && emailInput.value || '').trim();
+        if (!email) {
+          renderForm(email, 'Please enter a valid email.', false);
+          return;
+        }
+
+        renderForm(email, '', true);
+
+        try {
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ email })
+          });
+
+          if (!res.ok) {
+            let msg = 'Failed to send reset link. Please try again.';
+            try {
+              const data = await res.json();
+              if (data && data.message) msg = data.message;
+            } catch(e){}
+            renderForm(email, msg, false);
+            return;
+          }
+
+          // success
+          renderSuccess(email);
+        } catch (err) {
+          renderForm(email, 'Network error. Please try again.', false);
+        }
+      }
+
+      // initial render
+      renderForm('', '', false);
+
+    })();
+  </script>
+</body>
+</html>

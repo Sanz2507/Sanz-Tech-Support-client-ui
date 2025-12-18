@@ -1,0 +1,162 @@
+/* Styles for Queries page - extracted from inline styles to remove lint warnings */
+.queries-container {
+  padding: 30px 60px;
+  font-family: Arial, sans-serif;
+}
+.queries-title {
+  font-size: 24px;
+  margin-block-end: 10px;
+}
+.queries-sub {
+  color: #555;
+  margin-block-end: 15px;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-block-end: 20px;
+  position: sticky;
+  inset-block-start: 20px;
+  background: #fff;
+  padding: 10px;
+  border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+  z-index: 50;
+}
+.search-row {
+  flex: 1;
+  min-inline-size: 0; /* allow to shrink inside flex container */
+  display: flex;
+  gap: 10px;
+}
+.search-input {
+  flex: 1; /* fill available space but allow shrinking */
+  padding: 10px 14px;
+  border: 2px solid #2563eb;
+  border-radius: 10px;
+  font-size: 15px; 
+  outline: none;
+  inline-size: auto;
+  width: 50% !important;
+}
+.wide-select {
+  inline-size: 180px;
+  padding: 10px 12px;
+  border: 1px solid #ccc;
+  border-radius: 10px;
+  font-size: 15px;
+  background: #fff;
+}
+.new-button {
+  padding: 10px 15px;
+  background: #007bff;
+  color: #fff;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: bold;
+  white-space: nowrap;
+}
+.add-inputs {
+  display: flex;
+  gap: 10px;
+  margin-block-end: 20px;
+}
+.input {
+  flex: 1;
+  padding: 8px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  width: 50% !important;
+}
+.small-select {
+  padding: 8px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+}
+.muted {
+  color: #777;
+  margin-block-end: 30px;
+}
+.table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  margin-block-end: 30px;
+}
+.table thead tr {
+  background: #f0f0f0;
+}
+.table th,
+.table td {
+  padding: 10px;
+  border: 1px solid #ddd;
+  text-align: start;
+}
+.view-button {
+  padding: 6px 10px;
+  background: #17a2b8;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.reports-heading {
+  font-size: 20px;
+  margin-block-end: 8px;
+}
+.reports-sub {
+  color: #555;
+  margin-block-end: 10px;
+}
+.report-subtitle {
+  margin-block-start: 20px;
+  margin-block-end: 8px;
+}
+.report-inputs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.date-input,
+.format-select {
+  padding: 6px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+}
+.generate-button {
+  padding: 6px 15px;
+  background: #28a745;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.modal-overlay {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 100vw;
+  block-size: 100vh;
+  background: rgba(0,0,0,0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+.modal {
+  background: #fff;
+  padding: 30px;
+  border-radius: 10px;
+  inline-size: 400px;
+}
+.close-button {
+  margin-block-start: 20px;
+  padding: 8px 12px;
+  background: #dc3545;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
