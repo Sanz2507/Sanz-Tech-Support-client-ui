@@ -1,0 +1,1163 @@
+/**
+ * TechSupport Dashboard Component for DMO Integration
+ * 
+ * This is a self-contained React component extracted from src/App.js
+ * 
+ * Installation in DMO:
+ * 1. Copy this file to: src/app/panel/admin/TechSupportDashboard.jsx
+ * 2. Import dependencies in package.json (see DEPENDENCIES section below)
+ * 3. Import and use in DMO routing:
+ *    import TechSupportDashboard from './app/panel/admin/TechSupportDashboard';
+ *    <Route path="/admin/techsupport" element={<TechSupportDashboard />} />
+ * 
+ * Dependencies required:
+ * - react
+ * - lucide-react
+ * - jspdf
+ * - jspdf-autotable
+ * - xlsx
+ * - docx
+ * - file-saver
+ * 
+ * API Configuration:
+ * - Update API_BASE constant to point to your backend
+ * - Default: http://localhost:5000
+ */
+
+import React, { useState, useEffect } from "react";
+import {
+  Search,
+  Clock,
+  CheckCircle,
+  XCircle,
+  Folder,
+  MessageSquare,
+  Shield,
+} from "lucide-react";
+import { jsPDF } from "jspdf";
+import "jspdf-autotable";
+import * as XLSX from "xlsx";
+import { Document, Packer, Paragraph, Table, TableCell, TableRow } from "docx";
+import { saveAs } from "file-saver";
+
+// ===== CONFIGURATION =====
+const API_BASE = process.env.REACT_APP_TECHSUPPORT_API || "http://localhost:5001";
+
+// ===== STATUS PILL COMPONENT =====
+function StatusPill({ status }) {
+  const statuses = {
+    pending: { bg: "#fef3c7", text: "#92400e" },
+    "in progress": { bg: "#dbeafe", text: "#0369a1" },
+    "in-progress": { bg: "#dbeafe", text: "#0369a1" },
+    resolved: { bg: "#dcfce7", text: "#15803d" },
+    completed: { bg: "#dcfce7", text: "#15803d" },
+    rejected: { bg: "#fee2e2", text: "#b91c1c" },
+    declined: { bg: "#fee2e2", text: "#b91c1c" },
+  };
+
+  const style = statuses[status?.toLowerCase()] || statuses.pending;
+  return (
+    <span style={{ background: style.bg, color: style.text, borderRadius: "9999px", padding: "2px 8px", fontSize: "12px", fontWeight: 500 }}>
+      {status || "Unknown"}
+    </span>
+  );
+}
+
+// ===== MAIN DASHBOARD COMPONENT =====
+export default function TechSupportDashboard() {
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [selectedKPIModal, setSelectedKPIModal] = useState(null);
+  const [filteredKPIQueries, setFilteredKPIQueries] = useState([]);
+  const [formData, setFormData] = useState({
+    title: "",
+    project: "DMO Project",
+    status: "Pending",
+    priority: "medium",
+    description: "",
+    assignedString: "",
+    uploadfile: "",
+    uploadfilename: "",
+    tag: "",
+  });
+
+  const [isDarkMode, setIsDarkMode] = useState(false);
+  const [reportFromDate, setReportFromDate] = useState("");
+  const [reportToDate, setReportToDate] = useState("");
+  const [data, setData] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [formErrors, setFormErrors] = useState({});
+  const [backendOnline, setBackendOnline] = useState(false);
+  const [refreshIntervalSec, setRefreshIntervalSec] = useState(0);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [viewQuery, setViewQuery] = useState(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editForm, setEditForm] = useState(null);
+
+  const toggleDarkMode = () => {
+    setIsDarkMode(!isDarkMode);
+  };
+
+  // Fetch queries from API
+  const fetchQueries = async (retries = 2, delayMs = 800) => {
+    setLoading(true);
+    setError(null);
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const response = await fetch(`${API_BASE}/api/queries`);
+        if (!response.ok) throw new Error(`Failed to fetch queries (${response.status})`);
+        const queries = await response.json();
+        const normalized = queries.map((q) => ({
+          ...q,
+          displayDate: q.createdOn ? new Date(q.createdOn).toLocaleString() : ""
+        }));
+        setData(normalized);
+        setError(null);
+        setLoading(false);
+        return normalized;
+      } catch (err) {
+        console.error("Error fetching queries (attempt", attempt, "):", err);
+        setError(err.message || "Failed to fetch");
+        if (attempt < retries) await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
+    setLoading(false);
+    return null;
+  };
+
+  useEffect(() => {
+    fetchQueries();
+  }, []);
+
+  // Poll backend health
+  const fetchHealth = async () => {
+    try {
+      const r = await fetch(`${API_BASE}/health`);
+      if (!r.ok) throw new Error("unhealthy");
+      setBackendOnline(true);
+    } catch (err) {
+      setBackendOnline(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchHealth();
+    const id = setInterval(fetchHealth, 10000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Auto-refresh
+  useEffect(() => {
+    if (!refreshIntervalSec || refreshIntervalSec <= 0) return undefined;
+    const id = setInterval(() => {
+      fetchQueries();
+    }, refreshIntervalSec * 1000);
+    return () => clearInterval(id);
+  }, [refreshIntervalSec]);
+
+  const handleFormChange = (field, value) => {
+    setFormData({ ...formData, [field]: value });
+    setFormErrors((f) => ({ ...f, [field]: null }));
+  };
+
+  const handleSubmitQuery = async () => {
+    console.log("TechSupportDashboard: handleSubmitQuery invoked", { formData });
+    const errors = {};
+    if (!formData.title || !formData.title.toString().trim()) errors.title = "Title is required";
+    // Project is optional in simplified modal; default to 'Unassigned' when not provided
+    if (Object.keys(errors).length) {
+      setFormErrors(errors);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const newQuery = {
+        title: formData.title,
+        project: formData.project || "Unassigned",
+        status: formData.status,
+        priority: formData.priority,
+        description: formData.description || "",
+        assigned: formData.assignedString ? formData.assignedString.split(",").map((s) => s.trim()).filter(Boolean) : [],
+        uploadfile: formData.uploadfile || "",
+      };
+
+      console.log("TechSupportDashboard: posting to API", `${API_BASE}/api/queries`, newQuery);
+      const response = await fetch(`${API_BASE}/api/queries`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newQuery),
+      });
+
+      if (!response.ok) throw new Error("Failed to save query");
+
+      const savedQuery = await response.json();
+      console.log("TechSupportDashboard: savedQuery response", savedQuery);
+      // Prepend the saved query to local state so UI updates immediately
+      const normalized = { ...savedQuery, displayDate: savedQuery.createdOn ? new Date(savedQuery.createdOn).toLocaleString() : new Date().toLocaleString() };
+      setData((d) => [normalized, ...d]);
+
+      // Attempt to refresh in background (best-effort)
+      fetchQueries().catch(() => { });
+
+      // Clear form and close modal
+      setFormData({ title: "", project: "DMO Project", status: "Pending", priority: "medium", description: "", assignedString: "", uploadfile: "", uploadfilename: "", tag: "" });
+      setShowAddModal(false);
+      alert("Query saved successfully!");
+    } catch (err) {
+      console.error("Error saving query:", err);
+      // Backend unreachable — add a local fallback so the user sees the query immediately
+      try {
+        const localFallback = {
+          _id: `local-${Date.now()}`,
+          title: formData.title,
+          project: formData.project || "Unassigned",
+          status: formData.status,
+          priority: formData.priority,
+          description: formData.description || "",
+          assigned: formData.assignedString ? formData.assignedString.split(",").map((s) => s.trim()).filter(Boolean) : [],
+          uploadfile: formData.uploadfile || "",
+          uploadfilename: formData.uploadfilename || "",
+          tag: formData.tag || "",
+          displayDate: new Date().toLocaleString(),
+        };
+        setData((d) => [localFallback, ...d]);
+        setFormData({ title: "", project: "DMO Project", status: "Pending", priority: "medium", description: "", assignedString: "", uploadfile: "", uploadfilename: "", tag: "" });
+        setShowAddModal(false);
+        alert("Saved locally (server unreachable). The query was added locally.");
+      } catch (e) {
+        console.error("Failed to add locally:", e);
+        alert("Failed to save query. Make sure the server is running on port 5000.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Compute KPI values
+  const overallCount = data.length;
+
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth();
+
+  const monthlyCount = data.filter((d) => {
+    if (!d.createdOn) return false;
+    try {
+      const queryDate = new Date(d.createdOn);
+      return queryDate.getFullYear() === currentYear && queryDate.getMonth() === currentMonth;
+    } catch {
+      return false;
+    }
+  }).length;
+
+  const pendingCount = data.filter((d) => (d.status || "").toLowerCase() === "pending").length;
+  const inProgressCount = data.filter((d) => {
+    const s = (d.status || "").toLowerCase();
+    return s === "in progress" || s === "in-progress" || s === "progress" || s === "working";
+  }).length;
+  const resolvedCount = data.filter((d) => (d.status || "").toLowerCase() === "resolved").length;
+  const rejectedCount = data.filter((d) => (d.status || "").toLowerCase() === "rejected").length;
+
+  const downloadPDF = () => {
+    const exportData = getExportData();
+    if (!exportData || exportData.length === 0) {
+      alert("No queries match the selected filters/selection to export.");
+      return;
+    }
+    const doc = new jsPDF();
+    doc.setFontSize(16);
+    doc.text("Query Summary Report", 20, 20);
+    doc.setFontSize(10);
+    if (reportFromDate || reportToDate) doc.text(`From: ${reportFromDate || "-"} | To: ${reportToDate || "-"}`, 20, 30);
+    doc.text(`Generated on: ${new Date().toLocaleString()}`, 20, 40);
+
+    const tableData = exportData.map((q) => [
+      q.title,
+      q.project,
+      q.status,
+      q.priority,
+      q.displayDate || q.created,
+      (q.assigned || []).join(", "),
+    ]);
+
+    doc.autoTable({
+      head: [["Title", "Project", "Status", "Priority", "Created", "Assigned To"]],
+      body: tableData,
+      startY: 50,
+    });
+    doc.save(`query-report-${new Date().toISOString().slice(0, 10)}.pdf`);
+  };
+
+  const downloadExcel = () => {
+    const exportData = getExportData();
+    if (!exportData || exportData.length === 0) {
+      alert("No queries match the selected filters/selection to export.");
+      return;
+    }
+    const ws_data = [
+      ["Query Summary Report"],
+      [`From: ${reportFromDate || "-"} | To: ${reportToDate || "-"}`],
+      [`Generated on: ${new Date().toLocaleString()}`],
+      [],
+      ["Title", "Project", "Status", "Priority", "Created", "Assigned To"],
+      ...exportData.map((q) => [
+        q.title,
+        q.project,
+        q.status,
+        q.priority,
+        q.displayDate || q.created,
+        (q.assigned || []).join(", "),
+      ]),
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(ws_data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Queries");
+    XLSX.writeFile(wb, `query-report-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
+  const downloadWord = () => {
+    const exportData = getExportData();
+    if (!exportData || exportData.length === 0) {
+      alert("No queries match the selected filters/selection to export.");
+      return;
+    }
+    const rows = [
+      new TableRow({
+        children: [
+          new TableCell({ children: [new Paragraph("Title")] }),
+          new TableCell({ children: [new Paragraph("Project")] }),
+          new TableCell({ children: [new Paragraph("Status")] }),
+          new TableCell({ children: [new Paragraph("Priority")] }),
+          new TableCell({ children: [new Paragraph("Created")] }),
+          new TableCell({ children: [new Paragraph("Assigned To")] }),
+        ],
+      }),
+      ...exportData.map(
+        (q) =>
+          new TableRow({
+            children: [
+              new TableCell({ children: [new Paragraph(q.title)] }),
+              new TableCell({ children: [new Paragraph(q.project)] }),
+              new TableCell({ children: [new Paragraph(q.status)] }),
+              new TableCell({ children: [new Paragraph(q.priority)] }),
+              new TableCell({ children: [new Paragraph(q.displayDate || q.created)] }),
+              new TableCell({ children: [new Paragraph((q.assigned || []).join(", "))] }),
+            ],
+          })
+      ),
+    ];
+
+    const doc = new Document({
+      sections: [
+        {
+          children: [
+            new Paragraph({ text: "Query Summary Report", bold: true, size: 32 }),
+            new Paragraph(`From: ${reportFromDate} | To: ${reportToDate}`),
+            new Paragraph(`Generated on: ${new Date().toLocaleString()}`),
+            new Paragraph(""),
+            new Table({ rows }),
+          ],
+        },
+      ],
+    });
+
+    Packer.toBlob(doc).then((blob) => {
+      saveAs(blob, `query-report-${new Date().toISOString().slice(0, 10)}.docx`);
+    });
+  };
+
+  function getExportData() {
+    if (viewQuery) return [viewQuery];
+
+    if (reportFromDate && reportToDate) {
+      const from = new Date(reportFromDate);
+      const to = new Date(reportToDate);
+      to.setHours(23, 59, 59, 999);
+
+      return data.filter((q) => {
+        let dateStr = q.createdOn || q.created || q.displayDate;
+        if (!dateStr) return false;
+
+        const d = new Date(dateStr);
+        if (isNaN(d.getTime())) return false;
+        return d >= from && d <= to;
+      });
+    }
+
+    return data;
+  }
+
+  const kpiCards = [
+    { title: "Overall Queries", value: overallCount, description: "All queries combined", icon: <Folder color="#2563EB" />, bg: "#EFF6FF", type: "overall" },
+    { title: "Monthly Queries", value: monthlyCount, description: "Current month queries", icon: <MessageSquare color="#3B82F6" />, bg: "#EEF2FF", type: "monthly" },
+    { title: "Pending Queries", value: pendingCount, description: "Queries still pending", icon: <Clock color="#F97316" />, bg: "#FFF7ED", type: "pending" },
+    { title: "In Progress Queries", value: inProgressCount, description: "Currently being worked on", icon: <Clock color="#EAB308" />, bg: "#FEFCE8", type: "inProgress" },
+    { title: "Resolved Queries", value: resolvedCount, description: "Successfully closed", icon: <CheckCircle color="#22C55E" />, bg: "#ECFDF5", type: "resolved" },
+    { title: "Rejected Queries", value: rejectedCount, description: "Declined queries", icon: <XCircle color="#EF4444" />, bg: "#FEF2F2", type: "rejected" },
+  ];
+
+  const handleKPICardClick = (type) => {
+    let filtered = [];
+
+    if (type === "overall") {
+      filtered = data;
+    } else if (type === "monthly") {
+      filtered = data.filter((q) => {
+        if (!q.createdOn) return false;
+        const parsed = new Date(q.createdOn);
+        if (!isNaN(parsed.getTime())) {
+          return parsed.getFullYear() === currentYear && parsed.getMonth() === currentMonth;
+        }
+        return false;
+      });
+    } else if (type === "pending") {
+      filtered = data.filter((q) => q.status?.toLowerCase() === "pending");
+    } else if (type === "inProgress") {
+      filtered = data.filter((q) => q.status?.toLowerCase() === "in progress" || q.status?.toLowerCase() === "in-progress" || q.status?.toLowerCase() === "working");
+    } else if (type === "resolved") {
+      filtered = data.filter((q) => q.status?.toLowerCase() === "resolved" || q.status?.toLowerCase() === "completed");
+    } else if (type === "rejected") {
+      filtered = data.filter((q) => q.status?.toLowerCase() === "rejected" || q.status?.toLowerCase() === "declined");
+    }
+
+    setFilteredKPIQueries(filtered);
+    setSelectedKPIModal(type);
+  };
+
+  return (
+    <div style={{
+      fontFamily: "Inter, sans-serif",
+      background: isDarkMode ? "#1a1a1a" : "#f9fafb",
+      color: isDarkMode ? "#ffffff" : "#000000",
+      minHeight: "100vh"
+    }}>
+
+      {/* HEADER */}
+      <div style={{
+        background: isDarkMode ? "#2d2d2d" : "#fff",
+        borderBottom: isDarkMode ? "1px solid #444" : "1px solid #e5e7eb",
+        padding: "12px 40px",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between"
+      }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div style={{
+            display: "flex",
+            height: 40,
+            width: 40,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: 8,
+            background: isDarkMode ? "#3d3d3d" : "#eef2ff"
+          }}>
+            <Shield size={20} color={isDarkMode ? "#ffffff" : "#1e40af"} />
+          </div>
+          <div>
+            <h1 style={{ margin: 0, fontSize: "20px", fontWeight: 700, color: isDarkMode ? "#ffffff" : "#1e1e2f" }}>TechSupport</h1>
+            <p style={{ margin: 0, fontSize: "12px", color: isDarkMode ? "#cccccc" : "#6b7280" }}>User-Portal</p>
+          </div>
+        </div>
+
+        <button
+          onClick={toggleDarkMode}
+          style={{
+            background: isDarkMode ? "#4f46e5" : "#fbbf24",
+            border: "none",
+            borderRadius: "50%",
+            width: "40px",
+            height: "40px",
+            cursor: "pointer",
+            fontSize: "20px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            boxShadow: "0 2px 8px rgba(0,0,0,0.2)",
+          }}
+          title={isDarkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
+        >
+          {isDarkMode ? "🌙" : "☀️"}
+        </button>
+      </div>
+
+      {/* MAIN CONTENT */}
+      <div style={{ padding: "25px 40px" }}>
+        <div style={{ maxWidth: 1200, margin: "0 auto", display: "flex", gap: "25px", alignItems: "flex-start" }}>
+
+          {/* LEFT SECTION */}
+          <div style={{ flex: 3 }}>
+            {/* KPI CARDS */}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "15px", marginBottom: "12px" }}>
+              {kpiCards.map((card, i) => (
+                <div
+                  key={i}
+                  onClick={() => handleKPICardClick(card.type)}
+                  style={{
+                    background: isDarkMode ? "#2d2d2d" : "#fff",
+                    color: isDarkMode ? "#ffffff" : "#000000",
+                    borderRadius: "12px",
+                    border: isDarkMode ? "1px solid #444" : "1px solid #e5e7eb",
+                    flex: "1 1 220px",
+                    minWidth: "200px",
+                    maxWidth: "250px",
+                    padding: "16px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    cursor: "pointer",
+                    transition: "all 0.3s ease",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.boxShadow = "0 8px 16px rgba(0,0,0,0.1)";
+                    e.currentTarget.style.transform = "translateY(-4px)";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.boxShadow = "none";
+                    e.currentTarget.style.transform = "translateY(0)";
+                  }}
+                >
+                  <div>
+                    <h4 style={{ fontSize: "14px", fontWeight: 600, color: isDarkMode ? "#ffffff" : "#374151", marginBottom: "4px" }}>{card.title}</h4>
+                    <p style={{ fontSize: "12px", color: isDarkMode ? "#cccccc" : "#6b7280", marginBottom: "6px" }}>{card.description}</p>
+                    <span style={{ fontSize: "22px", fontWeight: 700, color: isDarkMode ? "#ffffff" : "#000000" }}>{card.value}</span>
+                  </div>
+                  <div style={{ background: card.bg, borderRadius: "50%", padding: "10px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    {card.icon}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Query Management Section */}
+            <h2 style={{ fontSize: "22px", fontWeight: 700, marginTop: 0, marginBottom: "4px", color: isDarkMode ? "#ffffff" : "#000000" }}>Query Management</h2>
+            <p style={{ color: isDarkMode ? "#cccccc" : "#6b7280", marginBottom: "20px" }}>All your submitted queries.</p>
+
+            {/* Filters Section */}
+            <div
+              style={{
+                background: isDarkMode ? "#2d2d2d" : "#fff",
+                color: isDarkMode ? "#ffffff" : "#000000",
+                border: isDarkMode ? "1px solid #444" : "1px solid #e5e7eb",
+                padding: "16px 18px",
+                borderRadius: "12px",
+                marginBottom: "20px",
+                position: "sticky",
+                top: "20px",
+                zIndex: 20,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <h4 style={{ fontSize: "16px", fontWeight: 600, marginBottom: "12px", color: isDarkMode ? "#ffffff" : "#000000" }}>Filters & Search</h4>
+                <button
+                  onClick={() => setShowAddModal(true)}
+                  style={{
+                    background: "#2563eb",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: "8px",
+                    padding: "8px 16px",
+                    cursor: "pointer",
+                    fontWeight: 500,
+                    fontSize: "14px",
+                  }}
+                >
+                  + New Query
+                </button>
+              </div>
+
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                <div style={{ flex: 2.2, position: "relative" }}>
+                  <Search size={16} style={{ position: "absolute", top: "10px", left: "10px", color: isDarkMode ? "#888" : "#9ca3af" }} />
+                  <input
+                    type="text"
+                    placeholder="Search queries..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    style={{
+                      width: "50%",
+                      padding: "8px 8px 8px 30px",
+                      borderRadius: "8px",
+                      border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db",
+                      fontSize: "14px",
+                      background: isDarkMode ? "#3d3d3d" : "#fff",
+                      color: isDarkMode ? "#ffffff" : "#000000",
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Queries Table */}
+            <div
+              style={{
+                background: isDarkMode ? "#2d2d2d" : "#fff",
+                color: isDarkMode ? "#ffffff" : "#000000",
+                border: isDarkMode ? "1px solid #444" : "1px solid #e5e7eb",
+                borderRadius: "12px",
+                padding: "16px 18px",
+              }}
+            >
+              <h4 style={{ fontSize: "16px", fontWeight: 700, marginBottom: "12px", color: isDarkMode ? "#ffffff" : "#000000" }}>Queries ({data.length})</h4>
+
+              {loading && <p style={{ color: isDarkMode ? "#cccccc" : "#6b7280" }}>Loading queries...</p>}
+              {error && (
+                <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+                  <p style={{ color: "#dc2626", margin: 0 }}>Error: {error}</p>
+                  <button onClick={() => fetchQueries()} style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #d1d5db", background: "#fff", cursor: "pointer" }}>Retry</button>
+                </div>
+              )}
+
+              {!loading && data.length === 0 && (
+                <p style={{ color: isDarkMode ? "#cccccc" : "#6b7280", textAlign: "center", padding: "20px" }}>No queries yet. Click "+ New Query" to create one.</p>
+              )}
+
+              {!loading && data.length > 0 && (
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
+                  <thead>
+                    <tr style={{ textAlign: "left", color: isDarkMode ? "#cccccc" : "#6b7280", borderBottom: isDarkMode ? "1px solid #444" : "1px solid #e5e7eb" }}>
+                      <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px" }}>Title</th>
+                      <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px" }}>Project</th>
+                      <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px" }}>Status</th>
+                      <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px" }}>Priority</th>
+                      <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px" }}>Created</th>
+                      <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px" }}>Assigned To</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data
+                      .filter((row) => {
+                        const search = searchQuery.toLowerCase();
+                        return (
+                          row.title.toLowerCase().includes(search) ||
+                          row.project.toLowerCase().includes(search)
+                        );
+                      })
+                      .map((row, i) => (
+                        <tr key={row._id || row.id || i} style={{ borderBottom: isDarkMode ? "1px solid #444" : "1px solid #f3f4f6" }}>
+                          <td style={{ padding: "10px", color: isDarkMode ? "#ffffff" : "#374151" }}>{row.title}</td>
+                          <td style={{ padding: "10px", color: isDarkMode ? "#ffffff" : "#374151" }}>
+                            <span style={{ background: "#e0e7ff", color: "#3730a3", borderRadius: "9999px", padding: "2px 8px", fontSize: "12px", fontWeight: 500 }}>{row.project}</span>
+                          </td>
+                          <td style={{ padding: "10px", color: isDarkMode ? "#ffffff" : "#374151" }}>
+                            <StatusPill status={row.status} />
+                          </td>
+                          <td style={{ padding: "10px", color: isDarkMode ? "#ffffff" : "#374151" }}>
+                            <span style={{ background: getPriorityColor(row.priority).bg, color: getPriorityColor(row.priority).text, borderRadius: "9999px", padding: "2px 8px", fontSize: "12px", fontWeight: 500 }}>
+                              {row.priority}
+                            </span>
+                          </td>
+                          <td style={{ padding: "10px", color: isDarkMode ? "#ffffff" : "#374151" }}>{row.displayDate || row.created}</td>
+                          <td style={{ padding: "10px", color: isDarkMode ? "#ffffff" : "#374151" }}>{(row.assigned || []).join(", ")}</td>
+                          <td style={{ padding: "10px", color: isDarkMode ? "#ffffff" : "#374151" }}>
+                            <button onClick={() => setViewQuery(row)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontWeight: 500 }}>View</button>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+
+          {/* RIGHT REPORT SECTION */}
+          <div style={{ flex: 1, minWidth: "250px" }}>
+            {/* Contact Support Box */}
+            <div
+              style={{
+                background: isDarkMode ? "#2d2d2d" : "#fff",
+                color: isDarkMode ? "#ffffff" : "#000000",
+                border: isDarkMode ? "1px solid #444" : "1px solid #e5e7eb",
+                borderRadius: "12px",
+                padding: "14px 16px",
+                marginBottom: "16px",
+                boxShadow: "0 2px 6px rgba(0,0,0,0.04)",
+              }}
+            >
+              <h4 style={{ margin: 0, marginBottom: "6px", fontSize: "15px", fontWeight: 600, color: isDarkMode ? "#ffffff" : "#000000" }}>📞 Contact Support</h4>
+              <p style={{ margin: 0, color: isDarkMode ? "#cccccc" : "#555", fontSize: "13px", marginBottom: "8px" }}>
+                Need help? Reach out to our support team anytime.
+              </p>
+              <p style={{ margin: "6px 0 0 0", fontSize: "13px", color: isDarkMode ? "#ffffff" : "#000000" }}>
+                <strong>Email:</strong> support@techportal.com
+              </p>
+
+            </div>
+
+            <h3 style={{ fontSize: "18px", fontWeight: 600, marginBottom: "15px", color: isDarkMode ? "#ffffff" : "#000000" }}>Reports & Export</h3>
+            <p style={{ fontSize: "13px", color: isDarkMode ? "#cccccc" : "#6b7280", marginBottom: "20px" }}>Generate detailed reports and export data for analysis and audit purposes.</p>
+
+            {/* Generate New Report Section */}
+            <div style={{
+              background: isDarkMode ? "#2d2d2d" : "#fff",
+              color: isDarkMode ? "#ffffff" : "#000000",
+              borderRadius: "12px",
+              border: isDarkMode ? "1px solid #444" : "1px solid #e5e7eb",
+              padding: "18px",
+              marginBottom: "20px"
+            }}>
+              <h4 style={{ fontSize: "15px", fontWeight: 700, marginBottom: "12px", color: isDarkMode ? "#ffffff" : "#000000" }}>Generate New Report</h4>
+
+              <div style={{
+                background: isDarkMode ? "#3d3d3d" : "#f9fafb",
+                color: isDarkMode ? "#ffffff" : "#000000",
+                borderRadius: "10px",
+                border: isDarkMode ? "1px solid #555" : "1px solid #e5e7eb",
+                padding: "14px",
+                marginBottom: "16px",
+              }}>
+                <div style={{ display: "flex", alignItems: "center", marginBottom: "8px" }}>
+                  <span style={{ fontSize: "20px", marginRight: "10px" }}>📊</span>
+                  <div>
+                    <h5 style={{ margin: 0, fontSize: "14px", fontWeight: 600, color: isDarkMode ? "#ffffff" : "#374151" }}>Query Summary Report</h5>
+                  </div>
+                </div>
+              </div>
+
+              {/* Date Range Inputs */}
+              <div style={{ marginBottom: "12px" }}>
+                <label style={{ display: "block", marginBottom: "4px", fontWeight: 600, fontSize: "13px", color: isDarkMode ? "#ffffff" : "#000000" }}>From Date</label>
+                <input
+                  type="date"
+                  value={reportFromDate}
+                  onChange={(e) => setReportFromDate(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "8px",
+                    borderRadius: "6px",
+                    border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db",
+                    fontSize: "13px",
+                    boxSizing: "border-box",
+                    background: isDarkMode ? "#3d3d3d" : "#fff",
+                    color: isDarkMode ? "#ffffff" : "#000000",
+                  }}
+                />
+              </div>
+
+              <div style={{ marginBottom: "16px" }}>
+                <label style={{ display: "block", marginBottom: "4px", fontWeight: 600, fontSize: "13px", color: isDarkMode ? "#ffffff" : "#000000" }}>To Date</label>
+                <input
+                  type="date"
+                  value={reportToDate}
+                  onChange={(e) => setReportToDate(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "8px",
+                    borderRadius: "6px",
+                    border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db",
+                    fontSize: "13px",
+                    boxSizing: "border-box",
+                    background: isDarkMode ? "#3d3d3d" : "#fff",
+                    color: isDarkMode ? "#ffffff" : "#000000",
+                  }}
+                />
+              </div>
+
+              {/* Export Options */}
+              <div>
+                <label style={{ display: "block", marginBottom: "8px", fontWeight: 600, fontSize: "13px", color: isDarkMode ? "#ffffff" : "#000000" }}>Export As</label>
+                <div style={{ display: "flex", gap: "8px", flexDirection: "column" }}>
+                  <button
+                    onClick={downloadPDF}
+                    style={{
+                      width: "100%",
+                      padding: "10px",
+                      borderRadius: "6px",
+                      border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db",
+                      background: isDarkMode ? "#3d3d3d" : "#fff",
+                      cursor: "pointer",
+                      fontSize: "13px",
+                      fontWeight: 500,
+                      color: isDarkMode ? "#ffffff" : "#374151",
+                      transition: "all 0.2s",
+                    }}
+                    onMouseOver={(e) => { e.target.style.background = isDarkMode ? "#4d4d4d" : "#f3f4f6"; }}
+                    onMouseOut={(e) => { e.target.style.background = isDarkMode ? "#3d3d3d" : "#fff"; }}
+                  >
+                    📄 PDF
+                  </button>
+                  <button
+                    onClick={downloadExcel}
+                    style={{
+                      width: "100%",
+                      padding: "10px",
+                      borderRadius: "6px",
+                      border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db",
+                      background: isDarkMode ? "#3d3d3d" : "#fff",
+                      cursor: "pointer",
+                      fontSize: "13px",
+                      fontWeight: 500,
+                      color: isDarkMode ? "#ffffff" : "#374151",
+                      transition: "all 0.2s",
+                    }}
+                    onMouseOver={(e) => { e.target.style.background = isDarkMode ? "#4d4d4d" : "#f3f4f6"; }}
+                    onMouseOut={(e) => { e.target.style.background = isDarkMode ? "#3d3d3d" : "#fff"; }}
+                  >
+                    📊 Excel
+                  </button>
+                  <button
+                    onClick={downloadWord}
+                    style={{
+                      width: "100%",
+                      padding: "10px",
+                      borderRadius: "6px",
+                      border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db",
+                      background: isDarkMode ? "#3d3d3d" : "#fff",
+                      cursor: "pointer",
+                      fontSize: "13px",
+                      fontWeight: 500,
+                      color: isDarkMode ? "#ffffff" : "#374151",
+                      transition: "all 0.2s",
+                    }}
+                    onMouseOver={(e) => { e.target.style.background = isDarkMode ? "#4d4d4d" : "#f3f4f6"; }}
+                    onMouseOut={(e) => { e.target.style.background = isDarkMode ? "#3d3d3d" : "#fff"; }}
+                  >
+                    📝 Word
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Add Query Modal (simplified) */}
+        {showAddModal && (
+          <div style={{ position: "fixed", inset: 0, background: isDarkMode ? "rgba(0,0,0,0.8)" : "rgba(243,244,246,0.9)", zIndex: 2000, overflowY: "auto" }}>
+            <div style={{ maxWidth: 700, margin: "24px auto", background: isDarkMode ? "#2d2d2d" : "#fff", color: isDarkMode ? "#ffffff" : "#000000", borderRadius: 12, padding: 24, boxShadow: "0 10px 40px rgba(15,23,42,0.08)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+                <button onClick={() => setShowAddModal(false)} style={{ background: "transparent", border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db", padding: "8px 12px", borderRadius: 8, cursor: "pointer", fontSize: 14, color: isDarkMode ? "#ffffff" : "#000000" }}>← Back</button>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: isDarkMode ? "#ffffff" : "#000000" }}>Add</h2>
+                  <p style={{ margin: 0, color: isDarkMode ? "#cccccc" : "#6b7280", fontSize: 13 }}>DMO Project</p>
+                </div>
+              </div>
+
+              <div style={{ marginTop: 8 }}>
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600, fontSize: 14, color: isDarkMode ? "#ffffff" : "#000000" }}>Title</label>
+                <input
+                  type="text"
+                  value={formData.title}
+                  onChange={(e) => handleFormChange("title", e.target.value)}
+                  placeholder="Enter query title"
+                  style={{
+                    width: "100%",
+                    padding: 10,
+                    borderRadius: 8,
+                    border: isDarkMode ? "1px solid #555" : "1px solid #e5e7eb",
+                    fontSize: 14,
+                    boxSizing: "border-box",
+                    background: isDarkMode ? "#3d3d3d" : "#fff",
+                    color: isDarkMode ? "#ffffff" : "#000000",
+                    marginBottom: 12,
+                  }}
+                />
+
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600, fontSize: 14, color: isDarkMode ? "#ffffff" : "#000000" }}>Project Name</label>
+                <select
+                  value={formData.project || "DMO Project"}
+                  onChange={(e) => handleFormChange("project", e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: 10,
+                    borderRadius: 8,
+                    border: isDarkMode ? "1px solid #555" : "1px solid #e5e7eb",
+                    fontSize: 14,
+                    boxSizing: "border-box",
+                    background: isDarkMode ? "#3d3d3d" : "#fff",
+                    color: isDarkMode ? "#ffffff" : "#000000",
+                    marginBottom: 12,
+                  }}
+                >
+                  <option value="DMO Project">DMO Project</option>
+                  <option value="WMC">WMC</option>
+                  <option value="Bamboo">Bamboo</option>
+                  <option value="ARMS">ARMS</option>
+                  <option value="moli">moli</option>
+                  <option value="TEST">TEST</option>
+                  <option value="Ex employee">Ex employee</option>
+                  <option value="real eastate">real eastate</option>
+                  <option value="DMO">DMO</option>
+                  <option value="Tech Support">Tech Support</option>
+                  <option value="xyz">xyz</option>
+                  <option value="hig">hig</option>
+                  <option value="kk">kk</option>
+                </select>
+
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600, fontSize: 14, color: isDarkMode ? "#ffffff" : "#000000" }}>Status</label>
+                <select
+                  value={formData.status || "Pending"}
+                  onChange={(e) => handleFormChange("status", e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: 10,
+                    borderRadius: 8,
+                    border: isDarkMode ? "1px solid #555" : "1px solid #e5e7eb",
+                    fontSize: 14,
+                    boxSizing: "border-box",
+                    background: isDarkMode ? "#3d3d3d" : "#fff",
+                    color: isDarkMode ? "#ffffff" : "#000000",
+                    marginBottom: 12,
+                  }}
+                >
+                  <option value="Pending">Pending</option>
+                  <option value="In Progress">In Progress</option>
+                  <option value="Resolved">Resolved</option>
+                  <option value="Rejected">Rejected</option>
+                </select>
+
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600, fontSize: 14, color: isDarkMode ? "#ffffff" : "#000000" }}>Description</label>
+                <textarea
+                  value={formData.description || ""}
+                  onChange={(e) => setFormData(f => ({ ...f, description: e.target.value }))}
+                  placeholder="Describe the query"
+                  rows={6}
+                  style={{
+                    width: "100%",
+                    padding: 12,
+                    borderRadius: 8,
+                    border: isDarkMode ? "1px solid #555" : "1px solid #e5e7eb",
+                    fontSize: 14,
+                    background: isDarkMode ? "#3d3d3d" : "#fff",
+                    color: isDarkMode ? "#ffffff" : "#000000",
+                    boxSizing: "border-box",
+                    marginBottom: 12,
+                  }}
+                />
+
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600, fontSize: 14, color: isDarkMode ? "#ffffff" : "#000000" }}>Tag</label>
+                <input
+                  type="text"
+                  value={formData.tag || ""}
+                  onChange={(e) => setFormData(f => ({ ...f, tag: e.target.value }))}
+                  placeholder="Add bug, Error, Any Query"
+                  style={{
+                    width: "100%",
+                    padding: 12,
+                    borderRadius: 8,
+                    border: isDarkMode ? "1px solid #555" : "1px solid #e5e7eb",
+                    fontSize: 14,
+                    background: isDarkMode ? "#3d3d3d" : "#fff",
+                    color: isDarkMode ? "#ffffff" : "#000000",
+                    boxSizing: "border-box",
+                    marginBottom: 12,
+                  }}
+                />
+
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600, fontSize: 14, color: isDarkMode ? "#ffffff" : "#000000" }}>Upload File</label>
+                <input
+                  type="file"
+                  onChange={(e) => {
+                    const f = e.target.files && e.target.files[0];
+                    if (!f) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      handleFormChange("uploadfile", reader.result);
+                      handleFormChange("uploadfilename", f.name);
+                    };
+                    reader.readAsDataURL(f);
+                  }}
+                  style={{ width: "100%", marginBottom: 6 }}
+                />
+                {formData.uploadfile && (
+                  <div style={{ marginTop: 8, padding: 12, background: isDarkMode ? "#3d3d3d" : "#f3f4f6", borderRadius: 8, display: "flex", alignItems: "center", gap: 10 }}>
+                    <span style={{ fontSize: 24 }}>📎</span>
+                    <div>
+                      <div style={{ fontWeight: 600, color: isDarkMode ? "#ffffff" : "#000000" }}>File uploaded</div>
+                      <div style={{ fontSize: 12, color: isDarkMode ? "#a0a0a0" : "#6b7280" }}>{formData.uploadfilename}</div>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 6 }}>
+                  <button type="button" onClick={handleSubmitQuery} disabled={submitting} style={{ padding: "10px 16px", borderRadius: 8, border: "none", background: submitting ? "#93c5fd" : "#2563eb", color: "#fff", cursor: submitting ? "not-allowed" : "pointer", fontWeight: 600 }}>
+                    {submitting ? "Adding..." : (isEditing ? "Save" : "Submit")}
+                  </button>
+                  <button onClick={() => { setIsEditing(!isEditing); }} style={{ padding: "10px 16px", borderRadius: 8, border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db", background: isDarkMode ? "#3d3d3d" : "#fff", cursor: "pointer", color: isDarkMode ? "#ffffff" : "#000000" }}>
+                    Edit
+                  </button>
+                  <button onClick={() => setShowAddModal(false)} style={{ padding: "10px 16px", borderRadius: 8, border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db", background: isDarkMode ? "#3d3d3d" : "#fff", cursor: "pointer", color: isDarkMode ? "#ffffff" : "#000000" }}>Cancel</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* View Query Modal */}
+        {viewQuery && (
+          <div style={{ position: "fixed", inset: 0, background: isDarkMode ? "rgba(0,0,0,0.8)" : "rgba(243,244,246,0.9)", zIndex: 2000, overflowY: "auto" }}>
+            <div style={{ maxWidth: 1000, margin: "32px auto", background: isDarkMode ? "#2d2d2d" : "#fff", color: isDarkMode ? "#ffffff" : "#000000", borderRadius: 12, padding: 24, boxShadow: "0 8px 30px rgba(15, 23, 42, 0.08)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+                <button
+                  onClick={() => setViewQuery(null)}
+                  style={{
+                    background: "transparent",
+                    border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db",
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    cursor: "pointer",
+                    fontSize: 14,
+                    color: isDarkMode ? "#ffffff" : "#000000",
+                  }}
+                >
+                  ← Back
+                </button>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: isDarkMode ? "#ffffff" : "#000000" }}>{viewQuery.title}</h2>
+                  <p style={{ margin: 0, color: isDarkMode ? "#cccccc" : "#6b7280" }}>Project: <strong style={{ color: isDarkMode ? "#ffffff" : "#374151" }}>{viewQuery.project}</strong></p>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginTop: 18 }}>
+                <div style={{ background: isDarkMode ? "#3d3d3d" : "#fafafa", padding: 16, borderRadius: 8 }}>
+                  <h4 style={{ margin: "0 0 8px 0", fontSize: 14, fontWeight: 700, color: isDarkMode ? "#ffffff" : "#000000" }}>Status</h4>
+                  <p style={{ margin: 0, color: isDarkMode ? "#ffffff" : "#000000" }}>{viewQuery.status}</p>
+                </div>
+
+                <div style={{ background: isDarkMode ? "#3d3d3d" : "#fafafa", padding: 16, borderRadius: 8 }}>
+                  <h4 style={{ margin: "0 0 8px 0", fontSize: 14, fontWeight: 700, color: isDarkMode ? "#ffffff" : "#000000" }}>Priority</h4>
+                  <p style={{ margin: 0, color: isDarkMode ? "#ffffff" : "#000000" }}>{viewQuery.priority}</p>
+                </div>
+
+                <div style={{ background: isDarkMode ? "#3d3d3d" : "#fafafa", padding: 16, borderRadius: 8 }}>
+                  <h4 style={{ margin: "0 0 8px 0", fontSize: 14, fontWeight: 700, color: isDarkMode ? "#ffffff" : "#000000" }}>Created</h4>
+                  <p style={{ margin: 0, color: isDarkMode ? "#ffffff" : "#000000" }}>{viewQuery.displayDate}</p>
+                </div>
+
+                <div style={{ background: isDarkMode ? "#3d3d3d" : "#fafafa", padding: 16, borderRadius: 8 }}>
+                  <h4 style={{ margin: "0 0 8px 0", fontSize: 14, fontWeight: 700, color: isDarkMode ? "#ffffff" : "#000000" }}>Assigned To</h4>
+                  <p style={{ margin: 0, color: isDarkMode ? "#ffffff" : "#000000" }}>{(viewQuery.assigned || []).join(", ")}</p>
+                </div>
+              </div>
+
+              <div style={{ marginTop: 20 }}>
+                <h3 style={{ margin: "0 0 8px 0", color: isDarkMode ? "#ffffff" : "#000000" }}>Description</h3>
+                <div style={{ background: isDarkMode ? "#3d3d3d" : "#fff", border: isDarkMode ? "1px solid #555" : "1px solid #e6eefc", padding: 14, borderRadius: 8, minHeight: 120 }}>
+                  <p style={{ margin: 0, color: isDarkMode ? "#ffffff" : "#374151" }}>{viewQuery.description || "No additional details provided."}</p>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 }}>
+                <button onClick={() => setViewQuery(null)} style={{ padding: "8px 14px", borderRadius: 8, border: isDarkMode ? "1px solid #555" : "1px solid #d1d5db", background: isDarkMode ? "#3d3d3d" : "#fff", cursor: "pointer", color: isDarkMode ? "#ffffff" : "#000000" }}>Close</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* KPI Modal */}
+        {selectedKPIModal && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(0, 0, 0, 0.5)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 2000,
+            }}
+            onClick={() => setSelectedKPIModal(null)}
+          >
+            <div
+              style={{
+                background: isDarkMode ? "#2d2d2d" : "white",
+                color: isDarkMode ? "#ffffff" : "#000000",
+                borderRadius: "12px",
+                padding: "24px",
+                maxWidth: "900px",
+                width: "90%",
+                maxHeight: "80vh",
+                overflowY: "auto",
+                boxShadow: "0 20px 25px rgba(0, 0, 0, 0.15)",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+                <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 600, color: isDarkMode ? "#ffffff" : "#1f2937" }}>
+                  {selectedKPIModal === "overall" && `Overall Queries (${filteredKPIQueries.length})`}
+                  {selectedKPIModal === "monthly" && `Monthly Queries (${filteredKPIQueries.length})`}
+                  {selectedKPIModal === "pending" && `Pending Queries (${filteredKPIQueries.length})`}
+                  {selectedKPIModal === "inProgress" && `In Progress Queries (${filteredKPIQueries.length})`}
+                  {selectedKPIModal === "resolved" && `Resolved Queries (${filteredKPIQueries.length})`}
+                  {selectedKPIModal === "rejected" && `Rejected Queries (${filteredKPIQueries.length})`}
+                </h2>
+                <button
+                  onClick={() => setSelectedKPIModal(null)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    fontSize: "24px",
+                    cursor: "pointer",
+                    color: isDarkMode ? "#ffffff" : "#6b7280",
+                    padding: "0",
+                    width: "32px",
+                    height: "32px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              {filteredKPIQueries.length > 0 ? (
+                <div style={{ overflowX: "auto" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
+                    <thead>
+                      <tr style={{ borderBottom: isDarkMode ? "2px solid #444" : "2px solid #e5e7eb", background: isDarkMode ? "#3d3d3d" : "#f9fafb" }}>
+                        <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px", textAlign: "left", color: isDarkMode ? "#ffffff" : "#000000" }}>#</th>
+                        <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px", textAlign: "left", color: isDarkMode ? "#ffffff" : "#000000" }}>Title</th>
+                        <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px", textAlign: "left", color: isDarkMode ? "#ffffff" : "#000000" }}>Project</th>
+                        <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px", textAlign: "center", color: isDarkMode ? "#ffffff" : "#000000" }}>Status</th>
+                        <th style={{ padding: "10px", fontWeight: 600, fontSize: "13px", textAlign: "center", color: isDarkMode ? "#ffffff" : "#000000" }}>Priority</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredKPIQueries.map((query, idx) => (
+                        <tr key={query._id || idx} style={{ borderBottom: isDarkMode ? "1px solid #444" : "1px solid #e5e7eb" }}>
+                          <td style={{ padding: "10px", fontWeight: 600, color: isDarkMode ? "#ffffff" : "#1f2937" }}>{idx + 1}</td>
+                          <td style={{ padding: "10px", color: isDarkMode ? "#ffffff" : "#000000" }}>{query.title || "N/A"}</td>
+                          <td style={{ padding: "10px", color: isDarkMode ? "#ffffff" : "#000000" }}>
+                            <span style={{ background: "#dbeafe", color: "#0369a1", borderRadius: "9999px", padding: "2px 8px", fontSize: "12px", fontWeight: 500 }}>
+                              {query.project || "General"}
+                            </span>
+                          </td>
+                          <td style={{ padding: "10px", textAlign: "center" }}>
+                            <StatusPill status={query.status} />
+                          </td>
+                          <td style={{ padding: "10px", textAlign: "center" }}>
+                            <span style={{ background: getPriorityColor(query.priority).bg, color: getPriorityColor(query.priority).text, borderRadius: "9999px", padding: "2px 8px", fontSize: "12px", fontWeight: 500 }}>
+                              {query.priority || "Low"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div style={{ textAlign: "center", padding: "40px", color: isDarkMode ? "#cccccc" : "#6b7280" }}>
+                  <p style={{ fontSize: "16px", margin: "0" }}>No queries found</p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function getPriorityColor(priority) {
+  switch (priority) {
+    case "critical":
+      return { bg: "#fee2e2", text: "#b91c1c" };
+    case "medium":
+      return { bg: "#fef9c3", text: "#a16207" };
+    case "high":
+      return { bg: "#fef3c7", text: "#92400e" };
+    default:
+      return { bg: "#e0f2fe", text: "#075985" };
+  }
+}

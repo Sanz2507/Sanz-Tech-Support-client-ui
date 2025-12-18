@@ -1,0 +1,23 @@
+.qc-root{display:flex;gap:20px;align-items:flex-start}
+.qc-main{flex:3}
+.qc-sidebar{flex:1;min-width:240px}
+.qc-kpis{display:flex;flex-wrap:wrap;gap:15px;margin-bottom:12px}
+.qc-card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;flex:1 1 220px;min-width:200px;max-width:250px;padding:16px;display:flex;align-items:center}
+.qc-card h4{font-size:14px;margin:0 0 4px;color:#374151}
+.qc-card p{font-size:12px;color:#6b7280;margin:0 0 6px}
+.qc-number{font-size:22px;font-weight:700;color:#000}
+.qc-sub{color:#6b7280;margin-bottom:20px}
+.qc-filters{background:#fff;border:1px solid #e5e7eb;padding:16px;border-radius:12px;display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.qc-search{position:relative}
+.qc-search svg{position:absolute;left:10px;top:8px;color:#9ca3af}
+.qc-search input{padding:8px 8px 8px 30px;border-radius:8px;border:1px solid #d1d5db;width:320px}
+.qc-new{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:8px 12px;cursor:pointer}
+.qc-table{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px}
+.qc-table table{width:100%;border-collapse:collapse;font-size:14px}
+.qc-table th,.qc-table td{padding:10px;text-align:left;color:#374151;border-bottom:1px solid #f3f4f6}
+.qc-badge{background:#e0e7ff;color:#37308f;padding:2px 8px;border-radius:9999px;font-size:12px}
+.qc-link{background:none;border:none;color:#2563eb;cursor:pointer;font-weight:500}
+.qc-contact{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:14px;margin-bottom:16px}
+.qc-reports{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px}
+.qc-report-card{background:#f9fafb;border-radius:10px;border:1px solid #e5e7eb;padding:14px;margin-top:12px}
+.qc-report-header{font-weight:600}
